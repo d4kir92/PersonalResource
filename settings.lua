@@ -350,8 +350,9 @@ function PersonalResource:InitSettings()
         ["name"] = "PersonalResource",
         ["icon"] = PersonalResource:GetAddonIcon(),
         ["dbtab"] = PersonalResourceG,
-        ["vTT"] = {{format("|T%s:16:16:0:0|t PersonalResource", PersonalResource:GetAddonIcon()),"v" .. PersonalResource:GetVersion()}, {PersonalResource:Trans("LID_LEFTCLICK"), PersonalResource:Trans("LID_OPENSETTINGS")}, {PersonalResource:Trans("LID_SHIFTRIGHTCLICK"), PersonalResource:Trans("LID_HIDEMINIMAPBUTTON")}},
+        ["vTT"] = {{format("|T%s:16:16:0:0|t PersonalResource", PersonalResource:GetAddonIcon()),"v" .. PersonalResource:GetVersion()}, {PersonalResource:Trans("LID_LEFTCLICK"), PersonalResource:Trans("LID_OPENSETTINGS")}, {PersonalResource:Trans("LID_RIGHTCLICK"), PersonalResource:Trans("LID_OPENSETTINGS")}, {PersonalResource:Trans("LID_SHIFTRIGHTCLICK"), PersonalResource:Trans("LID_HIDEMINIMAPBUTTON")}},
         ["funcL"] = function() PersonalResource:ToggleSettings() end,
+        ["funcR"] = function() PersonalResource:ToggleSettings() end,
         ["funcSR"] = function()
             PersonalResource:SV(PersonalResourceG, "MMBTN", false)
             PersonalResource:MSG("Minimap Button is now hidden.")
