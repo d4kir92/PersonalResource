@@ -14,7 +14,7 @@ local DRUIDBARKEYS = {"COMBO", "ENERGY", "RAGE", "MANA", "POWER", "HEALTH"}
 local DRUIDPOWERTYPES = {MANA = MANAPOWERTYPE, ENERGY = ENERGYPOWERTYPE, RAGE = RAGEPOWERTYPE}
 local druidBars = {}
 local PETBARKEYS = {"HEALTH", "POWER"}
-local HIDEWHENFULLKEYS = {"HIDEWHENFULLHP", "HIDEWHENFULLPOWER", "HIDEWHENFULLENERGY", "HIDEWHENEMPTYRAGE", "PETHIDEWHENFULLHP", "PETHIDEWHENFULLPOWER"}
+local HIDEWHENFULLKEYS = {"HIDEWHENFULLHP", "HIDEWHENFULLPOWER", "HIDEWHENFULLENERGY", "HIDEWHENEMPTYRAGE", "HIDEWHENEMPTYCOMBO", "PETHIDEWHENFULLHP", "PETHIDEWHENFULLPOWER"}
 local function GetCfg(key, default)
     PersonalResourceG = PersonalResourceG or {}
     return PersonalResource:GV(PersonalResourceG, key, default)
@@ -152,13 +152,15 @@ local function CreateMovableFrame(name, dbKey)
     return movable
 end
 
-local function RestoreFramePosition(movable, dbKey)
+local function RestoreFramePosition(movable, dbKey, snapCenter)
     if PersonalResourceG == nil then return end
     if PersonalResourceG[dbKey] == nil then return end
     if PersonalResourceG[dbKey]["position"] == nil then return end
     local point, relativePoint, xOfs, yOfs = unpack(PersonalResourceG[dbKey]["position"])
-    if xOfs < 15 and xOfs > -15 then xOfs = 0 end
-    if yOfs < 15 and yOfs > -15 then yOfs = 0 end
+    if snapCenter then
+        if xOfs < 15 and xOfs > -15 then xOfs = 0 end
+        if yOfs < 15 and yOfs > -15 then yOfs = 0 end
+    end
     movable:ClearAllPoints()
     movable:SetPoint(point, UIParent, relativePoint, xOfs, yOfs)
 end
@@ -169,6 +171,7 @@ local nativeDruidPowerActive = false
 local nativeDruidHeight
 local nativeOrderScheduled = false
 local nativeComboFrame
+local nativeClassBarAlpha = nil
 local nativeTexts = {}
 local frame
 local hpTemplate, hpBar
@@ -229,7 +232,7 @@ local function CreatePlayerFrame()
     barTemplates.POWER = powerTemplate
     barTemplates.MANA = manaTemplate
     barTemplates.COMBO = {frame = comboFrame}
-    RestoreFramePosition(frame, "mainFrame")
+    RestoreFramePosition(frame, "mainFrame", true)
 end
 
 local petFrame = CreateMovableFrame("PersonalResourcePetFrame", "petFrame")
@@ -507,11 +510,11 @@ local function UpdateNativeOrder()
             and (not nativeComboShown or (primaryType == ENERGYPOWERTYPE and PersonalResource:CanAccessValue(GetCurrentComboPoints())))
         if classBar then
             if useAlwaysCombo then
-                if classBar.personalResourceComboAlpha == nil then classBar.personalResourceComboAlpha = classBar:GetAlpha() end
+                if nativeClassBarAlpha == nil then nativeClassBarAlpha = classBar:GetAlpha() end
                 classBar:SetAlpha(0)
-            elseif classBar.personalResourceComboAlpha ~= nil then
-                classBar:SetAlpha(classBar.personalResourceComboAlpha)
-                classBar.personalResourceComboAlpha = nil
+            elseif nativeClassBarAlpha ~= nil then
+                classBar:SetAlpha(nativeClassBarAlpha)
+                nativeClassBarAlpha = nil
             end
         end
         if useAlwaysCombo then
@@ -549,12 +552,8 @@ local function UpdateNativeOrder()
     end
     local minimum = nativeFrame.GetMinimumFrameHeight and nativeFrame:GetMinimumFrameHeight() or 1
     local height = math.max(offset, minimum)
-    if druid then
-        nativeDruidHeight = height
-        SetHeightKeepingBottom(nativeFrame, height)
-    else
-        nativeFrame:SetHeight(height)
-    end
+    if druid then nativeDruidHeight = height end
+    if not nativeFrame.isDragging then nativeFrame:SetHeight(height) end
 end
 
 local function ScheduleNativeOrder()
@@ -1009,7 +1008,7 @@ local function IsHovered(target)
 end
 
 local function GetFullResourceAlpha(current, maximum, hideWhenEmpty)
-    if not PersonalResource:CanAccessValues(current, maximum) then return nil end
+    if not PersonalResource:CanAccessValues(current, maximum) or current == nil or maximum == nil then return nil end
     if hideWhenEmpty then return (maximum <= 0 or current <= 0) and 0 or 1 end
     return (maximum <= 0 or current >= maximum) and 0 or 1
 end
@@ -1030,10 +1029,12 @@ local function GetHealthVisibilityAlpha(unit, bar)
 end
 
 local function GetPowerVisibilityAlpha(unit, powerType, bar)
-    local hideWhenEmpty = powerType == RAGEPOWERTYPE
+    local hideWhenEmpty = powerType == RAGEPOWERTYPE or powerType == COMBOPOWERTYPE
     local barAlpha = GetBarFullResourceAlpha(bar, hideWhenEmpty)
     if barAlpha ~= nil then return barAlpha end
-    local alpha = GetFullResourceAlpha(UnitPower(unit, powerType), UnitPowerMax(unit, powerType), hideWhenEmpty)
+    local current = powerType == COMBOPOWERTYPE and GetCurrentComboPoints() or UnitPower(unit, powerType)
+    local maximum = powerType == COMBOPOWERTYPE and GetMaxComboPoints() or UnitPowerMax(unit, powerType)
+    local alpha = GetFullResourceAlpha(current, maximum, hideWhenEmpty)
     if alpha ~= nil then return alpha end
     local curve = hideWhenEmpty and emptyResourceCurve or fullResourceCurve
     if curve and UnitPowerPercent then return UnitPowerPercent(unit, powerType, false, curve) end
@@ -1043,6 +1044,7 @@ end
 local function IsPowerHideEnabled(prefix, powerType)
     if prefix == "" and powerType == ENERGYPOWERTYPE then return GetCfg("HIDEWHENFULLENERGY", GetCfg("HIDEWHENFULLPOWER", false)) end
     if prefix == "" and powerType == RAGEPOWERTYPE then return GetCfg("HIDEWHENEMPTYRAGE", GetCfg("HIDEWHENFULLPOWER", false)) end
+    if prefix == "" and powerType == COMBOPOWERTYPE then return GetCfg("HIDEWHENEMPTYCOMBO", false) end
     return GetCfg(prefix .. "HIDEWHENFULLPOWER", false)
 end
 
@@ -1112,10 +1114,19 @@ local function GetPlayerVisibilityParts()
         if power and power:IsShown() then AddVisibilityPart(parts, power, IsPowerHideEnabled("", powerType), "player", powerType, power) end
         local alternate = nativeFrame.AlternatePowerBar
         if alternate and alternate:IsShown() and powerType ~= MANAPOWERTYPE then AddVisibilityPart(parts, alternate, IsPowerHideEnabled("", MANAPOWERTYPE), "player", MANAPOWERTYPE) end
+        if comboFrame and comboFrame:IsShown() then
+            AddVisibilityPart(parts, comboFrame, IsPowerHideEnabled("", COMBOPOWERTYPE), "player", COMBOPOWERTYPE)
+        elseif NativeHasComboPoints() and nativeClassBarAlpha == nil then
+            local classBar = nativeFrame.ClassFrameContainer
+            if classBar and classBar:IsShown() and (not nativeFrame.HasClassInfo or nativeFrame:HasClassInfo()) then
+                AddVisibilityPart(parts, classBar, IsPowerHideEnabled("", COMBOPOWERTYPE), "player", COMBOPOWERTYPE)
+            end
+        end
     else
         AddVisibilityPart(parts, hpTemplate and hpTemplate.frame, hideHealth, "player")
         AddVisibilityPart(parts, powerTemplate and powerTemplate.frame, IsPowerHideEnabled("", powerType), "player", powerType)
         if manaTemplate and manaTemplate.frame:IsShown() then AddVisibilityPart(parts, manaTemplate.frame, IsPowerHideEnabled("", MANAPOWERTYPE), "player", MANAPOWERTYPE) end
+        if comboFrame and comboFrame:IsShown() then AddVisibilityPart(parts, comboFrame, IsPowerHideEnabled("", COMBOPOWERTYPE), "player", COMBOPOWERTYPE) end
     end
     for key, bar in pairs(druidBars) do
         local barType = DRUIDPOWERTYPES[key]
@@ -1295,7 +1306,7 @@ initFrame:SetScript("OnEvent", function(self, event)
         end
         if nativeFrame.UpdateFrameHeight then
             hooksecurefunc(nativeFrame, "UpdateFrameHeight", function()
-                if nativeDruidHeight and (not InCombatLockdown() or not nativeFrame:IsProtected()) then
+                if nativeDruidHeight and not nativeFrame.isDragging and (not InCombatLockdown() or not nativeFrame:IsProtected()) then
                     nativeFrame:SetHeight(nativeDruidHeight)
                 end
                 ScheduleNativeOrder()
@@ -1345,7 +1356,7 @@ initFrame:SetScript("OnEvent", function(self, event)
     PersonalResource:InitSettings()
     if class == "DRUID" then PersonalResource:UpdateDruidPowerVisibility() end
     PersonalResource:UpdateAll()
-    RestoreFramePosition(petFrame, "petFrame")
+    RestoreFramePosition(petFrame, "petFrame", not nativeFrame)
     if nativeFrame then
         PersonalResource:RegisterEditModeFrame(petFrame, {
             name = PET or "Pet",

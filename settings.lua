@@ -172,7 +172,7 @@ local function UpdateHoverCheckbox(prefix)
     local cb = hoverCheckboxes[prefix]
     if cb == nil then return end
     local enabled = false
-    for _, key in ipairs({"HIDEWHENFULLHP", "HIDEWHENFULLPOWER", "HIDEWHENFULLENERGY", "HIDEWHENEMPTYRAGE"}) do
+    for _, key in ipairs({"HIDEWHENFULLHP", "HIDEWHENFULLPOWER", "HIDEWHENFULLENERGY", "HIDEWHENEMPTYRAGE", "HIDEWHENEMPTYCOMBO"}) do
         if PersonalResource:GV(PersonalResourceG, prefix .. key, false) == true then enabled = true end
     end
     cb:SetEnabled(enabled)
@@ -186,6 +186,7 @@ end
 local CLASSPOWERS = {
     ENERGY = {DRUID = true, ROGUE = true, MONK = true},
     RAGE = {DRUID = true, WARRIOR = true},
+    COMBO = {DRUID = true, ROGUE = true},
     ONLYSPECIAL = {ROGUE = true, WARRIOR = true}
 }
 
@@ -206,6 +207,7 @@ local function AddVisibilityOptions(prefix)
     if prefix ~= "" or not ClassHas("ONLYSPECIAL") then AddCheckbox(prefix .. "HIDEWHENFULLPOWER", prefix .. "HIDEWHENFULLPOWER", false, UpdateHide) end
     if prefix == "" and ClassHas("ENERGY") then AddCheckbox("HIDEWHENFULLENERGY", "HIDEWHENFULLENERGY", powerDefault, UpdateHide, ADDED) end
     if prefix == "" and ClassHas("RAGE") then AddCheckbox("HIDEWHENEMPTYRAGE", "HIDEWHENEMPTYRAGE", powerDefault, UpdateHide, ADDED) end
+    if prefix == "" and ClassHas("COMBO") then AddCheckbox("HIDEWHENEMPTYCOMBO", "HIDEWHENEMPTYCOMBO", false, UpdateHide, "2026-12-11") end
     AddCategory(prefix .. "SHOWANYWAY", 2)
     hoverCheckboxes[prefix] = AddCheckbox(prefix .. "SHOWONHOVER", prefix .. "SHOWONHOVER", false, function() PersonalResource:UpdateAll() end)
     AddCheckbox(prefix .. "SHOWINCOMBAT", prefix .. "SHOWINCOMBAT", false, function() PersonalResource:UpdateAll() end, ADDED)
