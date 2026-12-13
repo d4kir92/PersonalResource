@@ -102,7 +102,9 @@ local BARLABELS = {
     MANA = "LID_MANA",
     ENERGY = "LID_ALWAYSSHOWDRUIDENERGY",
     RAGE = "LID_ALWAYSSHOWDRUIDRAGE",
-    COMBO = "LID_COMBOPOINTS"
+    COMBO = "LID_COMBOPOINTS",
+    BUFFS = "LID_BUFFS",
+    DEBUFFS = "LID_DEBUFFS"
 }
 
 function PersonalResource:ToggleSettings()
@@ -151,10 +153,11 @@ local function AddCheckbox(key, dbkey, default, func, added, tooltip)
     })
 end
 
-local function AddSlider(key, dbkey, default, vmin, vmax, step, decimals, func)
+local function AddSlider(key, dbkey, default, vmin, vmax, step, decimals, func, added)
     prset:AddSlider({
         ["label"] = "LID_" .. key,
         ["search"] = key,
+        ["added"] = added,
         ["value"] = PersonalResource:GV(PersonalResourceG, dbkey, default),
         ["min"] = vmin,
         ["max"] = vmax,
@@ -312,6 +315,16 @@ function PersonalResource:InitSettings()
     AddSlider("COMBOSPACING", "COMBOPOINTSPACING", 4, 0, 32, 1, 0, function() PersonalResource:UpdateAll() end)
     AddCategory("BARORDER", 2)
     AddBarOrder(PersonalResource:GetBarOrderPrefix(), "BARORDER", PersonalResource:GetBarOrder())
+    AddCategory("AURAS")
+    AddCheckbox("SHOWBUFFS", "SHOWBUFFS", false, function() PersonalResource:UpdateAll() end, "2026-12-13")
+    AddCheckbox("BUFFSONLYPLAYER", "BUFFSONLYPLAYER", false, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_BUFFSONLYPLAYERTOOLTIP")
+    AddCheckbox("SHOWDEBUFFS", "SHOWDEBUFFS", false, function() PersonalResource:UpdateAll() end, "2026-12-13")
+    AddSlider("AURASIZE", "AURASIZE", 22, 12, 48, 1, 0, function() PersonalResource:UpdateAll() end, "2026-12-13")
+    AddSlider("AURASPACING", "AURASPACING", 2, 0, 16, 1, 0, function() PersonalResource:UpdateAll() end, "2026-12-13")
+    AddSlider("AURAMAXICONS", "AURAMAXICONS", 12, 1, 32, 1, 0, function() PersonalResource:UpdateAll() end, "2026-12-13")
+    AddCheckbox("AURASHOWTIMERS", "AURASHOWTIMERS", true, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_AURASHOWTIMERSTOOLTIP")
+    AddCheckbox("AURASHOWSWIPE", "AURASHOWSWIPE", true, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_AURASHOWSWIPETOOLTIP")
+    AddCheckbox("AURASHOWTOOLTIP", "AURASHOWTOOLTIP", false, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_AURASHOWTOOLTIPTOOLTIP")
     AddCategory("TEXT")
     AddCategory("HEALTH", 2)
     AddCheckbox("SHOWHEALTHVALUE", "SHOWHEALTHVALUE", true, function() PersonalResource:UpdateAll() end)

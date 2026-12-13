@@ -9,8 +9,8 @@ local MANAPOWERTYPE = 0
 local RAGEPOWERTYPE = 1
 local ENERGYPOWERTYPE = 3
 local COMBOPOWERTYPE = 4
-local BARKEYS = {"HEALTH", "POWER", "MANA", "COMBO"}
-local DRUIDBARKEYS = {"COMBO", "ENERGY", "RAGE", "MANA", "POWER", "HEALTH"}
+local BARKEYS = {"BUFFS", "HEALTH", "POWER", "MANA", "COMBO", "DEBUFFS"}
+local DRUIDBARKEYS = {"BUFFS", "COMBO", "ENERGY", "RAGE", "MANA", "POWER", "HEALTH", "DEBUFFS"}
 local DRUIDPOWERTYPES = {MANA = MANAPOWERTYPE, ENERGY = ENERGYPOWERTYPE, RAGE = RAGEPOWERTYPE}
 local druidBars = {}
 local PETBARKEYS = {"HEALTH", "POWER"}
@@ -315,9 +315,22 @@ end
 local function BuildBarOrder(prefix, keys)
     local order = {}
     local used = {}
-    for index, default in ipairs(keys) do
-        local key = GetCfg(prefix .. index, default)
-        if tContains(keys, key) and not used[key] then
+    local hasSaved = false
+    for index = 1, #keys do
+        if GetCfg(prefix .. index, nil) ~= nil then
+            hasSaved = true
+            break
+        end
+    end
+    if not hasSaved then
+        for index = 1, #keys do
+            order[index] = keys[index]
+        end
+        return order
+    end
+    for index = 1, #keys do
+        local key = GetCfg(prefix .. index, nil)
+        if key and tContains(keys, key) and not used[key] then
             used[key] = true
             table.insert(order, key)
         end
@@ -485,10 +498,13 @@ local function UpdateNativeOrder()
         HEALTH = nativeFrame.HealthBarsContainer,
         POWER = nativeFrame.PowerBar,
         MANA = nativeFrame.AlternatePowerBar,
-        COMBO = nativeFrame.ClassFrameContainer
+        COMBO = nativeFrame.ClassFrameContainer,
+        BUFFS = PersonalResource:GetAuraFrame("BUFFS", nativeFrame),
+        DEBUFFS = PersonalResource:GetAuraFrame("DEBUFFS", nativeFrame)
     }
     local classBar = bars.COMBO
     local druid = PersonalResource:IsDruid()
+    local width = GetCfg("BARWIDTH", 200)
     local slotHeight = GetCfg("BARHEIGHT", 19)
     if druid then
         local primaryType = UnitPowerType("player")
@@ -535,18 +551,32 @@ local function UpdateNativeOrder()
             end
         end
     end
+    local order = PersonalResource:GetBarOrder()
+    local firstVisibleKey = nil
+    for _, key in ipairs(order) do
+        local bar = bars[key]
+        local isAura = key == "BUFFS" or key == "DEBUFFS"
+        local visible = bar and (isAura or (bar:IsShown() and (bar ~= classBar or not nativeFrame.HasClassInfo or nativeFrame:HasClassInfo())))
+        if visible then
+            firstVisibleKey = key
+            break
+        end
+    end
+    if bars.BUFFS then PersonalResource:LayoutAuraContainer("BUFFS", nativeFrame, width, firstVisibleKey == "BUFFS" and "UP" or "DOWN") end
+    if bars.DEBUFFS then PersonalResource:LayoutAuraContainer("DEBUFFS", nativeFrame, width, firstVisibleKey == "DEBUFFS" and "UP" or "DOWN") end
     local offset = 0
     local spacing = GetCfg("BARSPACING", 0)
     local hasBar = false
-    for _, key in ipairs(PersonalResource:GetBarOrder()) do
+    for _, key in ipairs(order) do
         local bar = bars[key]
+        local isAura = key == "BUFFS" or key == "DEBUFFS"
         local visible = bar and bar:IsShown() and (bar ~= classBar or not nativeFrame.HasClassInfo or nativeFrame:HasClassInfo())
         if visible then
             if hasBar then offset = offset + spacing end
             if bar == classBar and not NativeHasComboPoints() then offset = offset - (bar.yOffset or 0) end
             bar:ClearAllPoints()
             bar:SetPoint("TOP", nativeFrame, "TOP", 0, -offset)
-            offset = offset + (druid and slotHeight or bar:GetHeight())
+            offset = offset + ((druid and not isAura) and slotHeight or bar:GetHeight())
             hasBar = true
         end
     end
@@ -703,6 +733,7 @@ function PersonalResource:UpdateFrames()
     if nativeFrame then
         if InCombatLockdown() then
             nativeLayoutPending = true
+            PersonalResource:UpdateAuras()
             return
         end
 
@@ -722,6 +753,7 @@ function PersonalResource:UpdateFrames()
         UpdateNativeText(health and health.healthBar, "HEALTH")
         UpdateNativeText(nativeFrame.PowerBar, "POWER")
         UpdateNativeText(nativeFrame.AlternatePowerBar, "MANA")
+        PersonalResource:UpdateAuras()
         return
     end
     if not frame then return end
@@ -733,51 +765,90 @@ function PersonalResource:UpdateFrames()
     local showCombo = PersonalResource:HasComboPoints()
     local templates = barTemplates
     local order = PersonalResource:GetBarOrder()
+    local buffFrame = PersonalResource:GetAuraFrame("BUFFS", frame)
+    local debuffFrame = PersonalResource:GetAuraFrame("DEBUFFS", frame)
     if PersonalResource:IsDruid() then
         local powerType = UnitPowerType("player")
         local primaryKey = GetDruidPrimaryBarKey(powerType)
         templates = {HEALTH = hpTemplate, MANA = manaTemplate, COMBO = barTemplates.COMBO}
         templates[primaryKey] = powerTemplate
+        if buffFrame then templates.BUFFS = {frame = buffFrame, isAura = true} end
+        if debuffFrame then templates.DEBUFFS = {frame = debuffFrame, isAura = true} end
         UpdateDruidExtraBars(frame, powerType, showMana)
         for key, bar in pairs(druidBars) do
             if bar.frame:IsShown() then templates[key] = bar end
         end
         if not showMana then manaTemplate.frame:Hide() end
         if not showCombo then comboFrame:Hide() end
-        local offset = 0
-        local gap = spacing + overTop + overBottom
+        local firstVisibleKey = nil
         for _, key in ipairs(order) do
             local template = templates[key]
             local visible = template and (template ~= manaTemplate or showMana) and (template.frame ~= comboFrame or showCombo)
             if visible then
-                if template.frame == comboFrame then
+                firstVisibleKey = key
+                break
+            end
+        end
+        local offset = 0
+        local previousBottom = 0
+        local hasBar = false
+        for _, key in ipairs(order) do
+            local template = templates[key]
+            local visible = template and (template ~= manaTemplate or showMana) and (template.frame ~= comboFrame or showCombo)
+            if visible then
+                local barHeight = height
+                local barTop, barBottom = overTop, overBottom
+                if template.isAura then
+                    barHeight = PersonalResource:LayoutAuraContainer(key, frame, width, firstVisibleKey == key and "UP" or "DOWN")
+                    barTop, barBottom = 0, 0
+                elseif template.frame == comboFrame then
                     PersonalResource:UpdateComboLayout(width)
                     comboFrame:SetHeight(height)
                 else
                     PersonalResource:SetUnitFrameSize(template, width, height)
                 end
+                if hasBar then offset = offset + spacing + previousBottom + barTop end
                 template.frame:ClearAllPoints()
                 template.frame:SetPoint("TOP", frame, "TOP", 0, -offset)
                 template.frame:Show()
-                offset = offset + height + gap
+                offset = offset + barHeight
+                previousBottom = barBottom
+                hasBar = true
             end
         end
         frame:SetWidth(width)
-        SetHeightKeepingBottom(frame, math.max(offset - gap, 1))
+        SetHeightKeepingBottom(frame, math.max(offset, 1))
+        PersonalResource:UpdateAuras()
         return
+    end
+    local firstVisibleKey = nil
+    for _, key in ipairs(order) do
+        local isAura = key == "BUFFS" or key == "DEBUFFS"
+        local auraTarget = key == "BUFFS" and buffFrame or (key == "DEBUFFS" and debuffFrame or nil)
+        local template = templates[key]
+        local visible = (isAura and auraTarget ~= nil) or (template and (template ~= manaTemplate or showMana) and (template.frame ~= comboFrame or showCombo))
+        if visible then
+            firstVisibleKey = key
+            break
+        end
     end
     local previous = nil
     local previousBottom = 0
     local total = 0
     for _, key in ipairs(order) do
-        local template = templates[key]
+        local isAura = key == "BUFFS" or key == "DEBUFFS"
+        local auraTarget = key == "BUFFS" and buffFrame or (key == "DEBUFFS" and debuffFrame or nil)
+        local template = isAura and (auraTarget and {frame = auraTarget, isAura = true} or nil) or templates[key]
         local visible = template and (template ~= manaTemplate or showMana) and (template.frame ~= comboFrame or showCombo)
         if template and not visible then
             template.frame:Hide()
         elseif visible then
             local barHeight = height
             local barTop, barBottom = overTop, overBottom
-            if template.frame == comboFrame then
+            if template.isAura then
+                barHeight = PersonalResource:LayoutAuraContainer(key, frame, width, firstVisibleKey == key and "UP" or "DOWN")
+                barTop, barBottom = 0, 0
+            elseif template.frame == comboFrame then
                 barHeight = PersonalResource:UpdateComboLayout(width)
                 barTop, barBottom = 0, 0
             else
@@ -801,6 +872,7 @@ function PersonalResource:UpdateFrames()
     end
 
     frame:SetSize(width, math.max(total, 1))
+    PersonalResource:UpdateAuras()
 end
 
 function PersonalResource:UpdateHealth()
