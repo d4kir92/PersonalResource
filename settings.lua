@@ -276,6 +276,7 @@ function PersonalResource:InitSettings()
 
     prset:SuspendLayout()
     prset:AddSearch()
+    prset:AddDiscordFooter("https://discord.gg/HCZnVS769k")
     AddCategory("GENERAL")
     PersonalResource.WhatsNew:AddSettingsCheckbox(prset, ADDED)
     AddCheckbox("MMBTN", "MMBTN", PersonalResource:GetWoWBuild() ~= "RETAIL", function(value)
