@@ -1,9 +1,9 @@
--- By D4KiR
 local _, PersonalResource = ...
 local prset = nil
-local DEFAULT_WIDTH = 600
-local DEFAULT_HEIGHT = 400
+local DEFAULT_WIDTH = 680
+local DEFAULT_HEIGHT = 500
 local ADDED = "2026-11-21"
+local UI_ADDED = "2026-12-28"
 local LANGUAGES = {{"English", "enUS"}, {"Deutsch", "deDE"}, {"Español (España)", "esES"}, {"Español (México)", "esMX"}, {"Français", "frFR"}, {"Italiano", "itIT"}, {"한국어", "koKR"}, {"Português (Brasil)", "ptBR"}, {"Русский", "ruRU"}, {"简体中文", "zhCN"}, {"繁體中文", "zhTW"}}
 local languageNames = {}
 for _, info in ipairs(LANGUAGES) do
@@ -31,71 +31,10 @@ function PersonalResource:SetLanguage(lang)
         PersonalResourceG["LANGUAGE"] = lang
     end
 
-    if prset ~= nil then
-        prset:RefreshLanguage()
-        if prset.prRefreshLanguageButton then prset.prRefreshLanguageButton() end
-    end
-
+    if prset ~= nil then prset:RefreshLanguage() end
     if PersonalResource.WhatsNew then PersonalResource.WhatsNew:RefreshLanguage() end
 end
 
-local function LanguageMenu(_, root)
-    root:CreateTitle(PersonalResource:Trans("LID_LANGUAGE"))
-    for _, info in ipairs(LANGUAGES) do
-        local lang = info[2]
-        root:CreateRadio(format("%s (%s)", info[1], lang), function() return PersonalResource:GetLanguage() == lang end, function() PersonalResource:SetLanguage(lang) end)
-    end
-end
-
-function PersonalResource:AddLanguageButton(win)
-    local parent = win.titleBar or win
-    local button
-    if PersonalResource:GetWoWBuild() == "RETAIL" and PersonalResource:CheckTemplates("WowStyle1DropdownTemplate") then
-        button = CreateFrame("DropdownButton", nil, parent, "WowStyle1DropdownTemplate")
-        button:SetScale(0.8)
-        button:SetSize(162.5, 25)
-        button:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -1.25)
-        button:SetSelectionText(function() return languageNames[PersonalResource:GetLanguage()] end)
-        button:SetTooltip(function(tooltip) tooltip:SetText(PersonalResource:Trans("LID_LANGUAGE")) end)
-        button:SetupMenu(LanguageMenu)
-    else
-        button = PersonalResource:CreateButton(nil, parent)
-        button:SetSize(130, 20)
-        button:SetPoint("TOPLEFT", parent, "TOPLEFT", 7, -2)
-        button.Arrow = button:CreateTexture(nil, "OVERLAY")
-        button.Arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
-        button.Arrow:SetSize(16, 16)
-        button.Arrow:SetPoint("RIGHT", button, "RIGHT", -2, 0)
-        button:SetScript("OnClick", function(sel)
-            if MenuUtil and MenuUtil.CreateContextMenu then
-                MenuUtil.CreateContextMenu(sel, LanguageMenu)
-            else
-                local current = 1
-                for index, info in ipairs(LANGUAGES) do
-                    if info[2] == PersonalResource:GetLanguage() then current = index end
-                end
-
-                PersonalResource:SetLanguage(LANGUAGES[current % #LANGUAGES + 1][2])
-            end
-        end)
-
-        button:SetScript("OnEnter", function(sel)
-            GameTooltip:SetOwner(sel, "ANCHOR_RIGHT")
-            GameTooltip:SetText(PersonalResource:Trans("LID_LANGUAGE"))
-            GameTooltip:Show()
-        end)
-
-        button:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    end
-
-    local function RefreshButton()
-        button:SetText(languageNames[PersonalResource:GetLanguage()])
-    end
-
-    RefreshButton()
-    win.Language = button
-    return RefreshButton
-end
 local BARLABELS = {
     HEALTH = "LID_HEALTH",
     POWER = "LID_POWER",
@@ -130,12 +69,14 @@ local function SetCollapsed(key, collapsed)
     end
 end
 
-local function AddCategory(key, level)
+local function AddCategory(key, level, navIcon, navSection)
     prset:AddCategory({
         ["label"] = "LID_" .. key,
         ["key"] = key,
         ["search"] = key,
-        ["level"] = level
+        ["level"] = level,
+        ["navIcon"] = navIcon,
+        ["navSection"] = navSection
     })
 end
 
@@ -149,12 +90,13 @@ local function AddCheckbox(key, dbkey, default, func, added, tooltip)
         ["func"] = function(value)
             PersonalResource:SV(PersonalResourceG, dbkey, value)
             if func then func(value) end
+            prset:UpdateDependencies()
         end
     })
 end
 
 local function AddSlider(key, dbkey, default, vmin, vmax, step, decimals, func, added)
-    prset:AddSlider({
+    return prset:AddSlider({
         ["label"] = "LID_" .. key,
         ["search"] = key,
         ["added"] = added,
@@ -179,11 +121,9 @@ local function UpdateHoverCheckbox(prefix)
         if PersonalResource:GV(PersonalResourceG, prefix .. key, false) == true then enabled = true end
     end
     cb:SetEnabled(enabled)
-    if enabled then
-        cb.Label:SetTextColor(1, 0.82, 0, 1)
-    else
-        cb.Label:SetTextColor(0.5, 0.5, 0.5, 1)
-    end
+    local p = PersonalResource:GetUIPalette()
+    local c = enabled and (p.labelText or p.text) or p.disabled
+    cb.Label:SetTextColor(c[1], c[2], c[3], 1)
 end
 
 local CLASSPOWERS = {
@@ -246,51 +186,53 @@ end
 
 function PersonalResource:InitSettings()
     PersonalResourceG = PersonalResourceG or {}
+    PersonalResource:InitAddonDesign({
+        ["getDB"] = function()
+            PersonalResourceG = PersonalResourceG or {}
+            return PersonalResourceG
+        end,
+        ["default"] = "modern",
+        ["onChange"] = function()
+            UpdateHoverCheckbox("")
+            UpdateHoverCheckbox("PET")
+        end
+    })
+    local title = format("|T%s:16:16:0:0|t PersonalResource v%s", PersonalResource:GetAddonIcon(), PersonalResource:GetVersion())
     prset = PersonalResource:CreateUIWindow({
         ["name"] = "PersonalResourceSettings",
         ["pTab"] = {"CENTER"},
-        ["width"] = PersonalResource:GV(PersonalResourceG, "WINDOWWIDTH", DEFAULT_WIDTH),
+        ["navigation"] = "pages",
+        ["navWidth"] = 192,
+        ["design"] = PersonalResource:GetDesign(),
+        ["width"] = math.max(PersonalResource:GV(PersonalResourceG, "WINDOWWIDTH", DEFAULT_WIDTH), 600),
         ["height"] = PersonalResource:GV(PersonalResourceG, "WINDOWHEIGHT", DEFAULT_HEIGHT),
-        ["minWidth"] = 460,
-        ["minHeight"] = 240,
-        ["navigation"] = true,
+        ["minWidth"] = 600,
+        ["minHeight"] = 300,
         ["onResize"] = function(width, height)
             PersonalResource:SV(PersonalResourceG, "WINDOWWIDTH", width)
             PersonalResource:SV(PersonalResourceG, "WINDOWHEIGHT", height)
         end,
         ["getCollapsed"] = function(key) return GetCollapsed(key) end,
         ["setCollapsed"] = function(key, collapsed) SetCollapsed(key, collapsed) end,
-        ["title"] = format("|T%s:16:16:0:0|t PersonalResource v%s", PersonalResource:GetAddonIcon(), PersonalResource:GetVersion())
+        ["title"] = title
     })
 
-    prset.prRefreshLanguageButton = PersonalResource:AddLanguageButton(prset)
     PersonalResourceG["WHATSNEW"] = PersonalResourceG["WHATSNEW"] or {}
     PersonalResource.WhatsNew = PersonalResource:CreateUIWhatsNew({
         ["name"] = "PersonalResourceWhatsNew",
-        ["title"] = format("|T%s:16:16:0:0|t PersonalResource v%s", PersonalResource:GetAddonIcon(), PersonalResource:GetVersion()),
+        ["title"] = title,
         ["db"] = PersonalResourceG["WHATSNEW"],
         ["since"] = ADDED,
-        ["getSettings"] = function() return prset end,
-        ["addLanguageButton"] = function(win) return PersonalResource:AddLanguageButton(win) end
+        ["getSettings"] = function() return prset end
     })
 
     prset:SuspendLayout()
     prset:AddSearch()
     prset:AddDiscordFooter("https://discord.gg/HCZnVS769k")
-    AddCategory("GENERAL")
-    PersonalResource.WhatsNew:AddSettingsCheckbox(prset, ADDED)
-    AddCheckbox("MMBTN", "MMBTN", PersonalResource:GetWoWBuild() ~= "RETAIL", function(value)
-        if value then
-            PersonalResource:ShowMMBtn("PersonalResource")
-        else
-            PersonalResource:HideMMBtn("PersonalResource")
-        end
-    end)
-
+    AddCategory("BARS", 1, "Interface\\Icons\\Spell_Holy_PowerWordShield", "LID_NAV_BARS")
     if not PersonalResource:UsesNativeDisplay() then
         AddCheckbox("LOCKED", "LOCKED", false, function() PersonalResource:UpdateAll() end)
     end
-    AddCategory("BARS")
     AddSlider("WIDTH", "BARWIDTH", 200, 40, 400, 1, 0, function() PersonalResource:UpdateAll() end)
     AddSlider("HEIGHT", "BARHEIGHT", 19, 4, 64, 1, 0, function() PersonalResource:UpdateAll() end)
     AddSlider("SPACING", "BARSPACING", 0, 0, 32, 1, 0, function() PersonalResource:UpdateAll() end)
@@ -305,20 +247,26 @@ function PersonalResource:InitSettings()
         AddCheckbox("ALWAYSSHOWDRUIDRAGE", "ALWAYSSHOWDRUIDRAGE", PersonalResource:AlwaysShowDruidResource("RAGE"), UpdateDruidBars)
     end
     AddCategory("COMBOPOINTS", 2)
-    AddCheckbox("SHOWCOMBOPOINTS", "SHOWCOMBOPOINTS", true, function() PersonalResource:UpdateAll() end)
+    local comboCB = AddCheckbox("SHOWCOMBOPOINTS", "SHOWCOMBOPOINTS", true, function() PersonalResource:UpdateAll() end)
     if PersonalResource:IsDruid() then
         AddCheckbox("ALWAYSSHOWDRUIDCOMBO", "ALWAYSSHOWDRUIDCOMBO", false, function()
             PersonalResource:UpdateDruidPowerVisibility()
             PersonalResource:UpdateAll()
         end)
     end
-    AddSlider("COMBOSIZE", "COMBOPOINTSIZE", 20, 6, 48, 1, 0, function() PersonalResource:UpdateAll() end)
-    AddSlider("COMBOSPACING", "COMBOPOINTSPACING", 4, 0, 32, 1, 0, function() PersonalResource:UpdateAll() end)
+    local comboSize = AddSlider("COMBOSIZE", "COMBOPOINTSIZE", 20, 6, 48, 1, 0, function() PersonalResource:UpdateAll() end)
+    local comboSpacing = AddSlider("COMBOSPACING", "COMBOPOINTSPACING", 4, 0, 32, 1, 0, function() PersonalResource:UpdateAll() end)
+    for _, dep in ipairs({comboSize, comboSpacing}) do
+        prset:AddRequirement(dep, comboCB)
+        prset:AddDependency(dep, function() return PersonalResource:GV(PersonalResourceG, "SHOWCOMBOPOINTS", true) == true or (PersonalResource:IsDruid() and PersonalResource:GV(PersonalResourceG, "ALWAYSSHOWDRUIDCOMBO", false) == true) end)
+    end
     AddCategory("BARORDER", 2)
     AddBarOrder(PersonalResource:GetBarOrderPrefix(), "BARORDER", PersonalResource:GetBarOrder())
-    AddCategory("AURAS")
-    AddCheckbox("SHOWBUFFS", "SHOWBUFFS", false, function() PersonalResource:UpdateAll() end, "2026-12-13")
-    AddCheckbox("BUFFSONLYPLAYER", "BUFFSONLYPLAYER", false, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_BUFFSONLYPLAYERTOOLTIP")
+    AddCategory("AURAS", 1, "Interface\\Icons\\Spell_Holy_MagicalSentry", "LID_NAV_DISPLAY")
+    local buffsCB = AddCheckbox("SHOWBUFFS", "SHOWBUFFS", false, function() PersonalResource:UpdateAll() end, "2026-12-13")
+    local buffsOnlyPlayer = AddCheckbox("BUFFSONLYPLAYER", "BUFFSONLYPLAYER", false, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_BUFFSONLYPLAYERTOOLTIP")
+    prset:AddRequirement(buffsOnlyPlayer, buffsCB)
+    prset:AddDependency(buffsOnlyPlayer, function() return PersonalResource:GV(PersonalResourceG, "SHOWBUFFS", false) == true end)
     AddCheckbox("SHOWDEBUFFS", "SHOWDEBUFFS", false, function() PersonalResource:UpdateAll() end, "2026-12-13")
     AddSlider("AURASIZE", "AURASIZE", 22, 12, 48, 1, 0, function() PersonalResource:UpdateAll() end, "2026-12-13")
     AddSlider("AURASPACING", "AURASPACING", 2, 0, 16, 1, 0, function() PersonalResource:UpdateAll() end, "2026-12-13")
@@ -326,7 +274,7 @@ function PersonalResource:InitSettings()
     AddCheckbox("AURASHOWTIMERS", "AURASHOWTIMERS", true, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_AURASHOWTIMERSTOOLTIP")
     AddCheckbox("AURASHOWSWIPE", "AURASHOWSWIPE", true, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_AURASHOWSWIPETOOLTIP")
     AddCheckbox("AURASHOWTOOLTIP", "AURASHOWTOOLTIP", false, function() PersonalResource:UpdateAuras() end, "2026-12-13", "LID_AURASHOWTOOLTIPTOOLTIP")
-    AddCategory("TEXT")
+    AddCategory("TEXT", 1, "Interface\\Icons\\INV_Scroll_03", "LID_NAV_DISPLAY")
     AddCategory("HEALTH", 2)
     AddCheckbox("SHOWHEALTHVALUE", "SHOWHEALTHVALUE", true, function() PersonalResource:UpdateAll() end)
     AddCheckbox("SHOWMAXHEALTHVALUE", "SHOWMAXHEALTHVALUE", false, function() PersonalResource:UpdateAll() end)
@@ -335,18 +283,25 @@ function PersonalResource:InitSettings()
     AddCheckbox("SHOWPOWERVALUE", "SHOWPOWERVALUE", true, function() PersonalResource:UpdateAll() end)
     AddCheckbox("SHOWMAXPOWERVALUE", "SHOWMAXPOWERVALUE", false, function() PersonalResource:UpdateAll() end)
     AddCheckbox("SHOWPOWERPERCENTAGE", "SHOWPOWERPERCENTAGE", true, function() PersonalResource:UpdateAll() end)
-    AddCategory("PET")
+    AddCategory("COLORS", 1, "Interface\\Icons\\INV_Misc_Gem_Variety_01", "LID_NAV_APPEARANCE")
+    AddCheckbox("USECLASSCOLOR", "USECLASSCOLOR", true, function() PersonalResource:UpdateAll() end)
+    AddCheckbox("SMARTWARNINGCOLORS", "SMARTWARNINGCOLORS", false, function() PersonalResource:UpdateAll() end, nil, "LID_SMARTWARNINGCOLORSTOOLTIP")
+    AddCategory("PET", 1, "Interface\\Icons\\Ability_Hunter_BeastCall", "LID_NAV_FRAMES")
     if PersonalResource:UsesNativeDisplay() then
         AddCheckbox("LOCKED", "LOCKED", false, function() PersonalResource:UpdateAll() end)
     end
-    AddCheckbox("SHOWPETFRAME", "SHOWPETFRAME", true, function() PersonalResource:UpdateAll() end)
-    AddSlider("PETWIDTH", "PETBARWIDTH", 150, 40, 400, 1, 0, function() PersonalResource:UpdateAll() end)
-    AddSlider("PETHEIGHT", "PETBARHEIGHT", 14, 4, 64, 1, 0, function() PersonalResource:UpdateAll() end)
-    AddSlider("PETSPACING", "PETBARSPACING", 0, 0, 32, 1, 0, function() PersonalResource:UpdateAll() end)
+    local petCB = AddCheckbox("SHOWPETFRAME", "SHOWPETFRAME", true, function() PersonalResource:UpdateAll() end)
+    local petWidth = AddSlider("PETWIDTH", "PETBARWIDTH", 150, 40, 400, 1, 0, function() PersonalResource:UpdateAll() end)
+    local petHeight = AddSlider("PETHEIGHT", "PETBARHEIGHT", 14, 4, 64, 1, 0, function() PersonalResource:UpdateAll() end)
+    local petSpacing = AddSlider("PETSPACING", "PETBARSPACING", 0, 0, 32, 1, 0, function() PersonalResource:UpdateAll() end)
+    for _, dep in ipairs({petWidth, petHeight, petSpacing}) do
+        prset:AddRequirement(dep, petCB)
+        prset:AddDependency(dep, function() return PersonalResource:GV(PersonalResourceG, "SHOWPETFRAME", true) == true end)
+    end
     AddVisibilityOptions("PET")
     AddCategory("PETBARORDER", 2)
     AddBarOrder("PETBARSLOT", "PETBARORDER", PersonalResource:GetPetBarOrder())
-    AddCategory("PETTEXT")
+    AddCategory("PETTEXT", 1, "Interface\\Icons\\INV_Misc_Note_01", "LID_NAV_FRAMES")
     AddCategory("PETHEALTH", 2)
     AddCheckbox("SHOWPETHEALTHVALUE", "SHOWPETHEALTHVALUE", true, function() PersonalResource:UpdateAll() end)
     AddCheckbox("SHOWPETMAXHEALTHVALUE", "SHOWPETMAXHEALTHVALUE", false, function() PersonalResource:UpdateAll() end)
@@ -355,11 +310,24 @@ function PersonalResource:InitSettings()
     AddCheckbox("SHOWPETPOWERVALUE", "SHOWPETPOWERVALUE", true, function() PersonalResource:UpdateAll() end)
     AddCheckbox("SHOWPETMAXPOWERVALUE", "SHOWPETMAXPOWERVALUE", false, function() PersonalResource:UpdateAll() end)
     AddCheckbox("SHOWPETPOWERPERCENTAGE", "SHOWPETPOWERPERCENTAGE", true, function() PersonalResource:UpdateAll() end)
-    AddCategory("COLORS")
-    AddCheckbox("USECLASSCOLOR", "USECLASSCOLOR", true, function() PersonalResource:UpdateAll() end)
-    AddCheckbox("SMARTWARNINGCOLORS", "SMARTWARNINGCOLORS", false, function() PersonalResource:UpdateAll() end, nil, "LID_SMARTWARNINGCOLORSTOOLTIP")
+    AddCategory("GENERAL", 1, "Interface\\Icons\\Trade_Engineering", "LID_NAV_ADDON")
+    prset:AddAddonGeneralSettings({
+        ["getDB"] = function()
+            PersonalResourceG = PersonalResourceG or {}
+            return PersonalResourceG
+        end,
+        ["designAdded"] = UI_ADDED,
+        ["mmBtnName"] = "PersonalResource",
+        ["mmBtnKey"] = "MMBTN",
+        ["compAdded"] = UI_ADDED,
+        ["whatsNew"] = PersonalResource.WhatsNew,
+        ["whatsNewAdded"] = ADDED
+    })
+    prset:UpdateDependencies()
     prset:ResumeLayout()
-    C_Timer.After(3, function() PersonalResource.WhatsNew:ShowIfNew() end)
+    C_Timer.After(3, function()
+        if not InCombatLockdown() and PersonalResource.WhatsNew then PersonalResource.WhatsNew:ShowIfNew() end
+    end)
     UpdateHoverCheckbox("")
     UpdateHoverCheckbox("PET")
     PersonalResource:CreateMinimapButton({
@@ -374,7 +342,8 @@ function PersonalResource:InitSettings()
             PersonalResource:MSG("Minimap Button is now hidden.")
             PersonalResource:HideMMBtn("PersonalResource")
         end,
-        ["dbkey"] = "MMBTN"
+        ["dbkey"] = "MMBTN",
+        ["addoncompEnabled"] = PersonalResourceG["ADDONCOMPARTMENT"] ~= false
     })
 
     PersonalResource:AddSlash("pr", PersonalResource.ToggleSettings)
