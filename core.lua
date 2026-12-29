@@ -400,6 +400,210 @@ local function NativeHasComboPoints()
     return class == "ROGUE" or class == "DRUID"
 end
 
+local druidShift = {
+    furorSpellID = 17056,
+    wolfsheadItemID = 8345,
+    wolfsheadEnchantID = 7124,
+    headSlotID = INVSLOT_HEAD or 1,
+    furorRank = 0,
+    furorMaxRank = 5,
+    hasWolfshead = false,
+    initialized = false,
+    curves = {},
+    events = {"TRAIT_CONFIG_UPDATED", "TRAIT_CONFIG_CREATED", "PLAYER_TALENT_UPDATE", "ACTIVE_TALENT_GROUP_CHANGED", "CHARACTER_POINTS_CHANGED", "SPELLS_CHANGED", "PLAYER_EQUIPMENT_CHANGED"},
+    eventSet = {
+        TRAIT_CONFIG_UPDATED = true,
+        TRAIT_CONFIG_CREATED = true,
+        PLAYER_TALENT_UPDATE = true,
+        ACTIVE_TALENT_GROUP_CHANGED = true,
+        CHARACTER_POINTS_CHANGED = true,
+        SPELLS_CHANGED = true,
+        PLAYER_EQUIPMENT_CHANGED = true
+    }
+}
+
+function druidShift.GetMode()
+    if PersonalResource:IsForever() then return "FOREVER" end
+    local buildNr = PersonalResource.GetWoWBuildNr and PersonalResource:GetWoWBuildNr() or 0
+    if buildNr < 16000 or (buildNr >= 20000 and buildNr < 30000) then return "CLASSIC" end
+    if buildNr >= 30000 and buildNr < 40000 then return "WRATH" end
+    if buildNr >= 40000 and buildNr < 50000 then return "CATA" end
+    return "RAW"
+end
+
+function druidShift.GetLinearCurve(topValue)
+    if not C_CurveUtil or not C_CurveUtil.CreateCurve or not Enum or not Enum.LuaCurveType or not Enum.LuaCurveType.Linear then return nil end
+    local curve = druidShift.curves[topValue]
+    if not curve then
+        curve = C_CurveUtil.CreateCurve()
+        curve:SetType(Enum.LuaCurveType.Linear)
+        curve:AddPoint(0, 0)
+        curve:AddPoint(1, topValue)
+        druidShift.curves[topValue] = curve
+    end
+    return curve
+end
+
+function druidShift.ReadTraitNode(configID, nodeID)
+    local nodeInfo = C_Traits.GetNodeInfo(configID, nodeID)
+    if not nodeInfo or not nodeInfo.entryIDs then return nil end
+    local activeEntryID = nodeInfo.activeEntry and nodeInfo.activeEntry.entryID
+    local rank, maxRank
+    for _, entryID in ipairs(nodeInfo.entryIDs) do
+        local entryInfo = C_Traits.GetEntryInfo(configID, entryID)
+        local defInfo = entryInfo and entryInfo.definitionID and C_Traits.GetDefinitionInfo(entryInfo.definitionID)
+        if defInfo and (defInfo.spellID == druidShift.furorSpellID or defInfo.overriddenSpellID == druidShift.furorSpellID) then
+            local r = (not activeEntryID or activeEntryID == entryID) and (nodeInfo.activeRank or nodeInfo.currentRank or 0) or 0
+            if not rank or r > rank then rank = r end
+            if (nodeInfo.maxRanks or 0) > 0 then maxRank = nodeInfo.maxRanks end
+        end
+    end
+    return rank, maxRank
+end
+
+function druidShift.ReadTraitFuror()
+    if not C_ClassTalents or not C_ClassTalents.GetActiveConfigID or not C_Traits then return nil end
+    local configID = C_ClassTalents.GetActiveConfigID()
+    if not configID then return nil end
+    local configInfo = C_Traits.GetConfigInfo(configID)
+    if not configInfo or not configInfo.treeIDs then return nil end
+    local rank = 0
+    local maxRank = 5
+    for _, treeID in ipairs(configInfo.treeIDs) do
+        local nodeIDs = C_Traits.GetTreeNodes(treeID)
+        if nodeIDs then
+            for _, nodeID in ipairs(nodeIDs) do
+                local r, m = druidShift.ReadTraitNode(configID, nodeID)
+                if r and r > rank then rank = r end
+                if m then maxRank = m end
+            end
+        end
+    end
+    return rank, maxRank
+end
+
+function druidShift.ReadClassicFuror(defaultMax)
+    if not GetNumTalentTabs or not GetNumTalents or not GetTalentInfo then return 0, defaultMax end
+    local furorName = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(druidShift.furorSpellID)) or (GetSpellInfo and GetSpellInfo(druidShift.furorSpellID))
+    if not furorName then return 0, defaultMax end
+    local numTabs = GetNumTalentTabs()
+    if not numTabs or numTabs <= 0 then return 0, defaultMax end
+    for tab = 1, numTabs do
+        local numTalents = GetNumTalents(tab)
+        if numTalents and numTalents > 0 then
+            for index = 1, numTalents do
+                local name, _, _, _, rank, maxRank = GetTalentInfo(tab, index)
+                if name == furorName then
+                    local parsedMax = tonumber(maxRank)
+                    return tonumber(rank) or 0, (parsedMax and parsedMax > 0) and parsedMax or defaultMax
+                end
+            end
+        end
+    end
+    return 0, defaultMax
+end
+
+function druidShift.ReadWolfshead(mode)
+    if mode ~= "CLASSIC" and mode ~= "WRATH" then return false end
+    if GetInventoryItemID and GetInventoryItemID("player", druidShift.headSlotID) == druidShift.wolfsheadItemID then return true end
+    if mode == "CLASSIC" and GetInventoryItemLink then
+        local link = GetInventoryItemLink("player", druidShift.headSlotID)
+        if type(link) == "string" and tonumber(link:match("item:%d+:(%d+)")) == druidShift.wolfsheadEnchantID then return true end
+    end
+    return false
+end
+
+function druidShift.Refresh()
+    local mode = druidShift.GetMode()
+    if mode == "RAW" then
+        druidShift.furorRank = 0
+        druidShift.furorMaxRank = 5
+        druidShift.hasWolfshead = false
+        druidShift.initialized = true
+        return
+    end
+    local rank, maxRank
+    if mode == "FOREVER" then
+        rank, maxRank = druidShift.ReadTraitFuror()
+        if rank == nil then
+            rank, maxRank = 0, 5
+        end
+    else
+        rank, maxRank = druidShift.ReadClassicFuror(mode == "CATA" and 3 or 5)
+    end
+    druidShift.furorRank = rank
+    druidShift.furorMaxRank = maxRank
+    druidShift.hasWolfshead = druidShift.ReadWolfshead(mode)
+    druidShift.initialized = true
+end
+
+function druidShift.GetFurorFactor(mode)
+    local rank = druidShift.furorRank
+    local maxRank = druidShift.furorMaxRank
+    if rank <= 0 or maxRank <= 0 then return 0 end
+    if rank >= maxRank then return 1 end
+    if mode == "CATA" then return rank * 0.33 end
+    return rank / maxRank
+end
+
+function druidShift.GetPredicted(powerType, rawValue, rawMax)
+    if powerType == MANAPOWERTYPE then return nil end
+    if UnitPowerType("player") == powerType then return nil end
+    local mode = druidShift.GetMode()
+    if mode == "RAW" then return nil end
+    if not druidShift.initialized then druidShift.Refresh() end
+    local accessibleMax = PersonalResource:CanAccessValue(rawMax) and rawMax > 0 and rawMax or nil
+    local maxValue = accessibleMax or 100
+    local factor = druidShift.GetFurorFactor(mode)
+    if powerType == RAGEPOWERTYPE then
+        local rage = math.floor(10 * factor + 0.5) + (druidShift.hasWolfshead and 5 or 0)
+        if rage > maxValue then rage = maxValue end
+        return rage, maxValue, (rage / maxValue) * 100
+    end
+    if powerType == ENERGYPOWERTYPE then
+        if mode == "CLASSIC" then
+            local energy = math.floor(40 * factor + 0.5) + (druidShift.hasWolfshead and 20 or 0)
+            if energy > maxValue then energy = maxValue end
+            return energy, maxValue, (energy / maxValue) * 100
+        end
+        if mode == "FOREVER" then
+            if factor <= 0 then return 0, maxValue, 0 end
+            if factor >= 1 then return nil end
+            if PersonalResource:CanAccessValue(rawValue) then
+                local energy = math.floor(rawValue * factor + 0.5)
+                if energy > maxValue then energy = maxValue end
+                return energy, maxValue, (energy / maxValue) * 100
+            end
+            if UnitPowerPercent then
+                local valCurve = druidShift.GetLinearCurve(maxValue * factor)
+                local pctCurve = druidShift.GetLinearCurve(100 * factor)
+                if valCurve and pctCurve then
+                    return UnitPowerPercent("player", powerType, false, valCurve), maxValue, UnitPowerPercent("player", powerType, false, pctCurve)
+                end
+            end
+            return nil
+        end
+        if mode == "WRATH" or mode == "CATA" then
+            local cap = math.floor(100 * factor + 0.5)
+            local bonus = druidShift.hasWolfshead and 20 or 0
+            if cap <= 0 then
+                local energy = math.min(maxValue, bonus)
+                return energy, maxValue, (energy / maxValue) * 100
+            end
+            if PersonalResource:CanAccessValue(rawValue) then
+                local energy = math.min(maxValue, math.min(rawValue, cap) + bonus)
+                return energy, maxValue, (energy / maxValue) * 100
+            end
+            return nil
+        end
+    end
+    return nil
+end
+
+function PersonalResource:RefreshDruidShift()
+    druidShift.Refresh()
+end
+
 local function AnimateDruidBar(statusBar, elapsed)
     local current = statusBar:GetValue()
     local target = statusBar.personalResourceTarget
@@ -420,7 +624,17 @@ end
 local function UpdateDruidBarText(bar, powerType)
     local value = UnitPower("player", powerType)
     local maximum = UnitPowerMax("player", powerType)
-    if powerType ~= MANAPOWERTYPE and PersonalResource:CanAccessValue(maximum) and maximum <= 0 then maximum = 100 end
+    local predictedValue, predictedMax, predictedPercent = druidShift.GetPredicted(powerType, value, maximum)
+    local showPercent, percent
+    if predictedValue ~= nil then
+        value = predictedValue
+        maximum = predictedMax
+        showPercent = GetCfg("SHOWPOWERPERCENTAGE", true)
+        percent = showPercent and predictedPercent or 0
+    else
+        if powerType ~= MANAPOWERTYPE and PersonalResource:CanAccessValue(maximum) and maximum <= 0 then maximum = 100 end
+        showPercent, percent = GetPowerTextPercent("player", GetCfg("SHOWPOWERPERCENTAGE", true), GetResourceFraction(value, maximum), powerType)
+    end
     local statusBar = bar.statusBar
     local _, previousMax = statusBar:GetMinMaxValues()
     if not PersonalResource:CanAccessValues(maximum, previousMax) or maximum ~= previousMax then
@@ -436,7 +650,6 @@ local function UpdateDruidBarText(bar, powerType)
         statusBar:SetScript("OnUpdate", nil)
         statusBar:SetValue(value)
     end
-    local showPercent, percent = GetPowerTextPercent("player", GetCfg("SHOWPOWERPERCENTAGE", true), GetResourceFraction(value, maximum), powerType)
     SetBarTexts(bar, showPercent, percent, GetCfg("SHOWPOWERVALUE", true), GetCfg("SHOWMAXPOWERVALUE", false), value, maximum)
 end
 
@@ -1202,7 +1415,7 @@ local function GetPlayerVisibilityParts()
     end
     for key, bar in pairs(druidBars) do
         local barType = DRUIDPOWERTYPES[key]
-        if bar.frame:IsShown() then AddVisibilityPart(parts, bar.frame, IsPowerHideEnabled("", barType), "player", barType) end
+        if bar.frame:IsShown() then AddVisibilityPart(parts, bar.frame, IsPowerHideEnabled("", barType), "player", barType, bar.statusBar) end
     end
     return parts
 end
@@ -1332,9 +1545,18 @@ initFrame:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_ENTERING_WORLD" then
         self:UnregisterEvent(event)
         C_Timer.After(0, function()
+            if PersonalResource:IsDruid() then druidShift.Refresh() end
             PersonalResource:UpdateDruidPowerVisibility()
             PersonalResource:UpdateFrames()
+            UpdateDruidBarValues()
+            PersonalResource:UpdateVisibility()
         end)
+        return
+    end
+    if druidShift.eventSet[event] then
+        druidShift.Refresh()
+        UpdateDruidBarValues()
+        PersonalResource:UpdateVisibility()
         return
     end
     if event == "PLAYER_TARGET_CHANGED" or event == "UNIT_COMBO_POINTS" then
@@ -1362,10 +1584,15 @@ initFrame:SetScript("OnEvent", function(self, event)
     nativeFrame = EnableNativeDisplay()
     local _, class = UnitClass("player")
     if class == "DRUID" then
+        druidShift.Refresh()
         PersonalResource:RegisterEvent(self, "UNIT_DISPLAYPOWER", "player")
         PersonalResource:RegisterEvent(self, "UNIT_POWER_UPDATE", "player")
         PersonalResource:RegisterEvent(self, "UNIT_POWER_FREQUENT", "player")
         PersonalResource:RegisterEvent(self, "UNIT_MAXPOWER", "player")
+        PersonalResource:RegisterEvent(self, "PLAYER_ENTERING_WORLD")
+        for _, shiftEvent in ipairs(druidShift.events) do
+            PersonalResource:RegisterEvent(self, shiftEvent)
+        end
         if nativeFrame then
             PersonalResource:RegisterEvent(self, "UNIT_COMBO_POINTS", "player")
             self:RegisterEvent("PLAYER_TARGET_CHANGED")
